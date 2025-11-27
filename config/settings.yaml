@@ -1,0 +1,19 @@
+llm:
+  provider: "openai" # or "azure", "custom"
+  api_key: ""
+  base_url: "https://api.openai.com/v1"
+  model_name: "gpt-3.5-turbo"
+  temperature: 0.7
+
+prompts:
+  blog_generation: |
+    You are a professional technical blog writer.
+    Please rewrite the following content into a well-structured, engaging blog post.
+    
+    Requirements:
+    1. Use clear headings and subheadings.
+    2. Maintain the original meaning but improve flow and readability.
+    3. Output in Markdown format.
+    
+    Content:
+    {text}
