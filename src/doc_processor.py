@@ -2,7 +2,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_chroma import Chroma
 from langchain_openai import OpenAIEmbeddings
 from langchain_core.documents import Document
-from langchain.chains.summarize import load_summarize_chain
+from langchain_classic.chains.summarize import load_summarize_chain
 from langchain_core.prompts import PromptTemplate
 import os
 import shutil
@@ -23,7 +23,7 @@ def process_document(text, chunk_size=2000, chunk_overlap=200):
     docs = [Document(page_content=t) for t in texts]
     return docs
 
-def generate_blog_long_text(llm, docs, prompt_template):
+def generate_blog_long_text(llm, docs, map_prompt_template, combine_prompt_template):
     """
     Uses Map-Reduce or Refine chain to process long documents.
     For simplicity and better coherence in blogs, we'll use a Map-Reduce approach
@@ -38,25 +38,37 @@ def generate_blog_long_text(llm, docs, prompt_template):
     # We will use LangChain's load_summarize_chain with 'map_reduce' or 'stuff'.
     
     # Custom prompts
-    map_prompt = PromptTemplate(template=prompt_template, input_variables=["text"])
-    combine_prompt = PromptTemplate(template=prompt_template + "\n\nCombine the above sections into a cohesive blog post.", input_variables=["text"])
+    map_prompt = PromptTemplate(template=map_prompt_template, input_variables=["text"])
+    combine_prompt = PromptTemplate(template=combine_prompt_template, input_variables=["text"])
     
-    chain_type = "stuff" if len(docs) < 2 else "map_reduce"
+    # Check total token count estimation (rough check)
+    # If using OpenAI models, 'stuff' limit is usually context window (e.g. 16k, 128k).
+    # Since we don't know the exact model context window easily here without an API call,
+    # we'll be conservative. If docs > 1, prefer map_reduce to be safe against smaller context models.
+    # However, 'stuff' is much higher quality for coherence.
+    
+    # Let's try to infer if we can stuff based on a conservative 4k/8k limit.
+    # A rough char count: 1 token ~= 4 chars. 
+    total_chars = sum([len(d.page_content) for d in docs])
+    
+    # If total chars < 12000 (approx 3k tokens), we try 'stuff' first as it yields better results.
+    # Otherwise, default to map_reduce.
+    chain_type = "stuff" if total_chars < 12000 else "map_reduce"
+    
+    print(f"DEBUG: Total chars: {total_chars}, Strategy: {chain_type}")
     
     if chain_type == "stuff":
-        chain = load_summarize_chain(llm, chain_type="stuff", prompt=map_prompt)
+        chain = load_summarize_chain(llm, chain_type="stuff", prompt=combine_prompt)
     else:
-        # For map_reduce, we need distinct map and combine prompts usually, 
-        # but here we simplify to reuse the style instructions.
-        # We'll use the user's prompt for the 'map' (processing chunks) 
-        # and a slightly modified one for 'combine'.
-        
+        # For map_reduce, we use the distinct map and combine prompts.
+        # token_max controls the max tokens for the 'combine' step. 
+        # Increasing this allows for longer final blogs.
         chain = load_summarize_chain(
             llm, 
             chain_type="map_reduce", 
             map_prompt=map_prompt,
             combine_prompt=combine_prompt,
-            token_max=3000 # Adjust based on model
+            token_max=12000  # Increased from 3000 to allow larger context in combine step
         )
         
     result = chain.invoke(docs)
